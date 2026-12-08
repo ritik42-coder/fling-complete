@@ -1,0 +1,93 @@
+# Put this file in your repo at:  .github/workflows/build.yml
+# Builds the Android APK and the PC app (Windows, Mac, Linux) on every push, or by hand from the Actions tab.
+name: Build Fling
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Works whether you upload the files or only the zip
+      - name: Find the project (unzip it if it is still zipped)
+        run: |
+          if [ ! -f settings.gradle.kts ] && ls ./*.zip >/dev/null 2>&1; then
+            mkdir -p _src
+            for z in ./*.zip; do unzip -q -o "$z" -d _src; done
+          fi
+          SETTINGS=$(find . -name settings.gradle.kts -not -path "./.git/*" | head -n 1)
+          echo "SRC=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build debug APK
+        run: |
+          cd "$SRC"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fling-Android-APK
+          path: ${{ env.SRC }}/app/build/outputs/apk/debug/*.apk
+
+  pc:
+    name: PC app (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Windows }
+          - { os: macos-latest,   name: Mac }
+          - { os: ubuntu-latest,  name: Linux }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the pc folder (unzip it if it is still zipped)
+        run: |
+          if [ ! -d pc ] && ls ./*.zip >/dev/null 2>&1; then
+            mkdir -p _src
+            for z in ./*.zip; do unzip -q -o "$z" -d _src; done
+          fi
+          PKG=$(find . -path ./node_modules -prune -o -path "*/pc/package.json" -print -not -path "./.git/*" | head -n 1)
+          echo "PCDIR=$(dirname "$PKG")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install
+        run: |
+          cd "$PCDIR"
+          npm install
+
+      - name: Build
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          cd "$PCDIR"
+          npx electron-builder --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fling-PC-${{ matrix.name }}
+          path: |
+            ${{ env.PCDIR }}/dist/*.exe
+            ${{ env.PCDIR }}/dist/*.dmg
+            ${{ env.PCDIR }}/dist/*.AppImage
